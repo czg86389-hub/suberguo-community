@@ -2,6 +2,22 @@
 
 可自托管的 AI 创作工作台。用同一套账户管理 AI 对话、图像和视频生成、作品收藏与视频剪辑。项目使用 FastAPI、SQLite、React、TypeScript 和 FFmpeg；不附带模型、API Key 或公共算力。
 
+## 界面预览
+
+以下截图展示三个创作界面。截图来自旧版部署；社区版已移除顶部导航中的「产品成片」，可选模型取决于你配置的上游服务。
+
+### AI 对话
+
+![AI 对话：左侧切换历史会话，右侧显示模型回复](docs/screenshots/ai-chat.png)
+
+### 图片工坊
+
+![图片工坊：输入提示词、选择画幅后预览生成的图片](docs/screenshots/image-studio.png)
+
+### 视频工坊
+
+![视频工坊：设置参考图、时长和画幅，预览生成的视频](docs/screenshots/video-studio.png)
+
 ## 用 Docker Compose 启动
 
 ```sh
