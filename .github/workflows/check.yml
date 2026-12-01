@@ -1,0 +1,33 @@
+name: Community checks
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check public source inventory
+        run: python3 scripts/misc/public_release_check.py
+      - name: Build from source
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import secrets
+          Path('.env').write_text('JWT_SECRET='+secrets.token_hex(32)+'\nINITIAL_ADMIN_PASSWORD='+secrets.token_urlsafe(24)+'\n')
+          PY
+          docker compose build
+      - name: Run offline regression suite
+        run: docker compose run --rm --no-deps -v "$PWD:/src:ro" app python /src/scripts/check.py
+      - name: Smoke test packaged SPA and API
+        run: |
+          docker compose up -d
+          curl --retry-all-errors --retry 12 --retry-delay 2 -fsS http://localhost:18200/ | grep -q 'id="root"'
+          curl -fsS http://localhost:18200/openapi.json | python3 -c 'import json,sys; assert "/api/generate/video" in json.load(sys.stdin)["paths"]'
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:18200/api/product-studio/jobs)" = 404
+      - if: always()
+        run: docker compose down
+

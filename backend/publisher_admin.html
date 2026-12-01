@@ -1,0 +1,166 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TikTok 自动发布 · 授权管理</title>
+<style>
+  body{font-family:system-ui,"Microsoft YaHei",sans-serif;background:#0b0f17;color:#e5e7eb;margin:0;padding:24px;}
+  h1{font-size:20px;margin:0 0 16px}
+  .card{background:#111827;border:1px solid #1f2937;border-radius:12px;padding:16px;margin-bottom:16px}
+  input,select,button,textarea{font:inherit;border-radius:8px;border:1px solid #374151;background:#0b0f17;color:#e5e7eb;padding:6px 10px}
+  button{cursor:pointer;background:#1f2937}
+  button.primary{background:#7c3aed;border-color:#7c3aed}
+  button.danger{background:#7f1d1d;border-color:#991b1b}
+  button.ok{background:#065f46;border-color:#047857}
+  table{width:100%;border-collapse:collapse;font-size:13px}
+  th,td{padding:6px 8px;border-bottom:1px solid #1f2937;text-align:left;vertical-align:top}
+  .muted{color:#9ca3af}
+  .tag{display:inline-block;padding:1px 8px;border-radius:999px;font-size:12px}
+  .on{background:#064e3b;color:#6ee7b7}.off{background:#7f1d1d;color:#fca5a5}.exp{background:#78350f;color:#fcd34d}
+  .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+  #msg{color:#fbbf24;min-height:1.2em}
+  label{font-size:12px;color:#9ca3af;display:block}
+  .field{display:flex;flex-direction:column;gap:2px}
+</style>
+</head>
+<body>
+<h1>TikTok 自动发布 · 授权管理</h1>
+<div id="msg"></div>
+
+<div class="card" id="login">
+  <div class="row">
+    <input id="u" placeholder="管理员用户名"><input id="p" type="password" placeholder="密码">
+    <button class="primary" onclick="login()">登录</button>
+  </div>
+</div>
+
+<div id="app" style="display:none">
+  <div class="card">
+    <div class="row">
+      <span>开通新商家：</span><input id="q" placeholder="搜索云端用户名"><button onclick="searchUsers()">搜索</button>
+      <span id="users"></span>
+      <span style="flex:1"></span>
+      <button onclick="loadLicenses()">刷新</button><button onclick="logout()">退出</button>
+    </div>
+  </div>
+
+  <div class="card">
+    <table id="list"><thead><tr>
+      <th>用户</th><th>状态</th><th>套餐</th><th>账号数</th><th>电脑数</th><th>到期</th><th>最近签到</th><th>备注</th><th>操作</th>
+    </tr></thead><tbody></tbody></table>
+  </div>
+
+  <div class="card" id="editor" style="display:none">
+    <h3 id="editTitle" style="margin-top:0"></h3>
+    <div class="row">
+      <div class="field"><label>状态</label><select id="e_enabled"><option value="true">启用</option><option value="false">停用（欠费/违规）</option></select></div>
+      <div class="field"><label>套餐名</label><input id="e_plan" style="width:100px"></div>
+      <div class="field"><label>可用 TikTok 账号数</label><input id="e_accounts" type="number" min="0" style="width:90px"></div>
+      <div class="field"><label>可登录电脑数</label><input id="e_devices" type="number" min="0" style="width:90px"></div>
+      <div class="field"><label>到期时间（空=永久）</label><input id="e_expires" placeholder="2026-12-31" style="width:150px"></div>
+      <div class="field"><label>断网宽限（小时）</label><input id="e_grace" type="number" min="0" style="width:80px"></div>
+      <div class="field"><label>备注</label><input id="e_notes" style="width:220px"></div>
+    </div>
+    <div class="row" style="margin-top:10px">
+      <button class="primary" onclick="saveLicense()">保存</button>
+      <button class="ok" onclick="extend(30)">+30 天</button><button class="ok" onclick="extend(90)">+90 天</button><button class="ok" onclick="extend(365)">+1 年</button>
+      <button class="danger" onclick="setEnabled(false)">立即停用</button><button class="ok" onclick="setEnabled(true)">恢复</button>
+      <button onclick="document.getElementById('editor').style.display='none'">关闭</button>
+    </div>
+    <div class="row" style="margin-top:14px;align-items:flex-start">
+      <div style="flex:1"><b>已登记电脑</b><table id="devices"><tbody></tbody></table></div>
+      <div style="flex:1"><b>已占用 TikTok 账号</b><table id="accounts"><tbody></tbody></table></div>
+    </div>
+    <details style="margin-top:10px"><summary class="muted">最近签到记录</summary><table id="checkins"><tbody></tbody></table></details>
+  </div>
+</div>
+
+<script>
+let token = sessionStorage.getItem('pubadmin_token') || '';
+let current = null;
+const $ = id => document.getElementById(id);
+const msg = t => { $('msg').textContent = t || ''; };
+async function api(path, opts = {}) {
+  const r = await fetch(path, { ...opts, headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: 'Bearer ' + token } : {}), ...(opts.headers || {}) } });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(typeof data.detail === 'string' ? data.detail : JSON.stringify(data.detail || r.status));
+  return data;
+}
+async function login() {
+  msg('');
+  try {
+    const d = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ username: $('u').value, password: $('p').value }) });
+    if (d.user.role !== 'admin') throw new Error('该账号不是管理员');
+    token = d.access_token; sessionStorage.setItem('pubadmin_token', token);
+    show();
+  } catch (e) { msg('登录失败：' + e.message); }
+}
+function logout() { token = ''; sessionStorage.removeItem('pubadmin_token'); $('app').style.display = 'none'; $('login').style.display = ''; }
+async function show() { $('login').style.display = 'none'; $('app').style.display = ''; await loadLicenses(); }
+function fmt(t) { return t ? t.replace('T', ' ').replace('Z', '') : ''; }
+function stateTag(l) {
+  if (!l.enabled) return '<span class="tag off">已停用</span>';
+  if (l.expires_at && new Date(l.expires_at) < new Date()) return '<span class="tag exp">已到期</span>';
+  return '<span class="tag on">正常</span>';
+}
+async function loadLicenses() {
+  msg('');
+  try {
+    const rows = await api('/api/admin/publisher/licenses');
+    $('list').querySelector('tbody').innerHTML = rows.map(l => `<tr>
+      <td>${l.username} <span class="muted">#${l.user_id}</span></td><td>${stateTag(l)}</td><td>${l.plan}</td>
+      <td>${l.accounts_used} / ${l.max_accounts}</td><td>${l.devices_used} / ${l.max_devices}</td>
+      <td>${l.expires_at ? fmt(l.expires_at).slice(0, 16) : '永久'}</td>
+      <td class="muted">${fmt(l.last_checkin).slice(0, 16)} ${l.last_result === 'denied' ? '<span class="tag off">拒绝</span>' : ''}</td>
+      <td class="muted">${(l.notes || '').slice(0, 40)}</td>
+      <td><button onclick="edit(${l.user_id})">管理</button></td></tr>`).join('') || '<tr><td colspan="9" class="muted">尚无授权。搜索用户名开通。</td></tr>';
+  } catch (e) { msg(e.message); if (/credentials|401/.test(e.message)) logout(); }
+}
+async function searchUsers() {
+  const users = await api('/api/admin/publisher/users?q=' + encodeURIComponent($('q').value));
+  $('users').innerHTML = users.slice(0, 8).map(u => `<button onclick="edit(${u.id}, '${u.username}')">${u.username} #${u.id}</button>`).join(' ') || '<span class="muted">无结果</span>';
+}
+async function edit(userId, username) {
+  msg('');
+  let d;
+  try { d = await api('/api/admin/publisher/licenses/' + userId); }
+  catch (e) {
+    if (!/尚未开通/.test(e.message)) { msg(e.message); return; }
+    d = { user: { id: userId, username }, license: { enabled: true, plan: 'standard', max_accounts: 3, max_devices: 1, expires_at: null, offline_grace_hours: 24, notes: '' }, devices: [], accounts: [], checkins: [] };
+  }
+  current = userId;
+  $('editTitle').textContent = `${d.user.username}  #${userId}` + (d.license.updated_at ? '' : '（新开通）');
+  $('e_enabled').value = String(d.license.enabled); $('e_plan').value = d.license.plan;
+  $('e_accounts').value = d.license.max_accounts; $('e_devices').value = d.license.max_devices;
+  $('e_expires').value = d.license.expires_at ? fmt(d.license.expires_at).slice(0, 16) : '';
+  $('e_grace').value = d.license.offline_grace_hours; $('e_notes').value = d.license.notes || '';
+  $('devices').querySelector('tbody').innerHTML = d.devices.map(v => `<tr><td>${v.device_name || '(未命名)'}<br><span class="muted">${v.device_id.slice(0, 12)}… v${v.client_version} · ${fmt(v.last_seen).slice(0, 16)} · ${v.last_ip || ''}</span></td>
+      <td>${v.blocked ? '<span class="tag off">已封锁</span>' : `<button onclick="device('${v.device_id}', false)">解绑</button> <button class="danger" onclick="device('${v.device_id}', true)">封锁</button>`}</td></tr>`).join('') || '<tr><td class="muted">无</td></tr>';
+  $('accounts').querySelector('tbody').innerHTML = d.accounts.map(a => `<tr><td>@${a.handle}<br><span class="muted">${fmt(a.last_seen).slice(0, 16)}</span></td><td><button onclick="release('${a.handle}')">释放名额</button></td></tr>`).join('') || '<tr><td class="muted">无</td></tr>';
+  $('checkins').querySelector('tbody').innerHTML = d.checkins.map(k => `<tr><td class="muted">${fmt(k.created_at)}</td><td>${k.result}</td><td>${k.device_id.slice(0, 10)}</td><td>${k.accounts}</td><td class="muted">${k.detail}</td></tr>`).join('');
+  $('editor').style.display = '';
+  $('editor').scrollIntoView({ behavior: 'smooth' });
+}
+async function put(body) {
+  try { await api('/api/admin/publisher/licenses/' + current, { method: 'PUT', body: JSON.stringify(body) }); msg('已保存'); await loadLicenses(); await edit(current); }
+  catch (e) { msg('保存失败：' + e.message); }
+}
+function saveLicense() {
+  const expires = $('e_expires').value.trim();
+  put({ enabled: $('e_enabled').value === 'true', plan: $('e_plan').value, max_accounts: +$('e_accounts').value, max_devices: +$('e_devices').value,
+        offline_grace_hours: +$('e_grace').value, notes: $('e_notes').value, ...(expires ? { expires_at: expires } : { clear_expiry: true }) });
+}
+function extend(days) { put({ extend_days: days, enabled: true }); }
+function setEnabled(v) { if (v || confirm('立即停用后，该商家所有电脑将无法排期。确定？')) put({ enabled: v }); }
+async function device(id, block) {
+  if (block && !confirm('封锁后这台电脑永久拒绝，确定？')) return;
+  try { await api(`/api/admin/publisher/licenses/${current}/devices/${id}?block=${block}`, { method: 'DELETE' }); await edit(current); await loadLicenses(); } catch (e) { msg(e.message); }
+}
+async function release(h) {
+  try { await api(`/api/admin/publisher/licenses/${current}/accounts/${encodeURIComponent(h)}`, { method: 'DELETE' }); await edit(current); await loadLicenses(); } catch (e) { msg(e.message); }
+}
+if (token) show();
+</script>
+</body>
+</html>
